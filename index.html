@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GitHub Stats Simulator</title>
+    <link rel="stylesheet" href="./style.css" />
+  <!-- KaTeX for rendering math formulas -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" integrity="" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <main class="wrap">
+        <header class="head">
+          <h1>GitHub Readme Stats — Rank Simulator</h1>
+          <p class="sub">Lower percentile = better rank.</p>
+        </header>
+
+        <!-- Results Section -->
+        <section class="panel results">
+          <div class="grade">
+            <div class="badge" :style="badgeStyle">{{ level }}</div>
+            <div class="meta">
+              <div class="label">Percentile</div>
+              <div class="big">{{ (percentile*100).toFixed(1) }}%</div>
+              <div class="note">Lower is better</div>
+            </div>
+          </div>
+
+            <div class="ladder">
+            <div class="ladder-bar">
+              <!-- marker: lower percentile (better) should be leftmost -->
+              <div class="marker" :style="{ left: (percentile * 100) + '%' }"></div>
+            </div>
+            <div class="legend">
+              <span>S</span><span>A+</span><span>A</span><span>A−</span><span>B+</span><span>B</span><span>B−</span><span>C+</span><span>C</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Controls Section -->
+        <section class="panel">
+          <div class="row">
+            <label class="toggle">
+              <input v-model="allCommits" type="checkbox" />
+              <span>include_all_commits</span>
+            </label>
+            <button @click="loadExample" class="btn ghost" title="Load a sample set">Load example</button>
+            <button @click="reset" class="btn" title="Reset all inputs">Reset</button>
+          </div>
+
+          <div class="grid">
+            <div class="field">
+              <label>Commits <small>(YTD or all)</small></label>
+              <div class="ctrl">
+                <input v-model.number="commits" type="range" :min="0" :max="commitsMax" step="1" />
+                <input v-model.number="commits" type="number" min="0" :max="commitsMax" step="1" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>PRs</label>
+              <div class="ctrl">
+                <input v-model.number="prs" type="range" min="0" max="2000" step="1" />
+                <input v-model.number="prs" type="number" min="0" max="100000" step="1" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Issues</label>
+              <div class="ctrl">
+                <input v-model.number="issues" type="range" min="0" max="2000" step="1" />
+                <input v-model.number="issues" type="number" min="0" max="100000" step="1" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Stars</label>
+              <div class="ctrl">
+                <input v-model.number="stars" type="range" min="0" max="5000" step="1" />
+                <input v-model.number="stars" type="number" min="0" max="100000" step="1" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Followers</label>
+              <div class="ctrl">
+                <input v-model.number="followers" type="range" min="0" max="10000" step="1" />
+                <input v-model.number="followers" type="number" min="0" max="100000" step="1" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Charts Section -->
+        <section class="panel charts-section">
+          <h2>Distribution Charts </h2>
+          <div class="charts-grid">
+            <div class="chart-field">
+              <h3>Commits Distribution</h3>
+              <div ref="commitsChart" class="chart-container"></div>
+            </div>
+
+            <div class="chart-field">
+              <h3>PRs Distribution</h3>
+              <div ref="prsChart" class="chart-container"></div>
+            </div>
+
+            <div class="chart-field">
+              <h3>Issues Distribution</h3>
+              <div ref="issuesChart" class="chart-container"></div>
+            </div>
+
+            <div class="chart-field">
+              <h3>Stars Distribution</h3>
+              <div ref="starsChart" class="chart-container"></div>
+            </div>
+
+            <div class="chart-field">
+              <h3>Followers Distribution</h3>
+              <div ref="followersChart" class="chart-container"></div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="foot">
+          <details>
+            <summary>Scoring details</summary>
+            <div class="math">
+              $$
+              \mathrm{rank} = 1 - \frac{2\cdot\mathrm{exp\_cdf}\left(\dfrac{\mathrm{commits}}{\mathrm{all\_commits}\ ?\ 1000 : 250}\right)
+              +\;3\cdot\mathrm{exp\_cdf}\left(\dfrac{\mathrm{prs}}{50}\right)
+              +\;1\cdot\mathrm{exp\_cdf}\left(\dfrac{\mathrm{issues}}{25}\right)
+              +\;4\cdot\mathrm{log\_cdf}\left(\dfrac{\mathrm{stars}}{50}\right)
+              +\;1\cdot\mathrm{log\_cdf}\left(\dfrac{\mathrm{followers}}{10}\right)}{11}
+              $$
+
+              $$
+              \mathrm{level} = \text{first threshold}\;\ge\;\left(\mathrm{rank}\times 100\right)
+              $$
+            </div>
+          </details>
+        </footer>
+      </main>
+    </div>
+
+  <script src="https://www.gstatic.com/charts/loader.js"></script>
+  <script src="./app.js"></script>
+  <script>
+    // Render KaTeX math in the scoring details after load.
+    function renderScoringMath() {
+      if (window.renderMathInElement) {
+        try {
+          const el = document.querySelector('.math');
+          if (el) window.renderMathInElement(el, {delimiters: [{left: '$$', right: '$$', display: true}]});
+        } catch (e) {
+          console.warn('KaTeX render failed', e);
+        }
+      } else {
+        // try again shortly if auto-render hasn't loaded yet
+        setTimeout(renderScoringMath, 150);
+      }
+    }
+    window.addEventListener('load', renderScoringMath);
+  </script>
+  </body>
+</html>
