@@ -48,6 +48,14 @@
               <input v-model="allCommits" type="checkbox" />
               <span>include_all_commits</span>
             </label>
+            <label class="toggle">
+              <input v-model="useStaticRange" type="checkbox" />
+              <span>use static range for all charts</span>
+            </label>
+            <div v-if="useStaticRange" class="static-range-control">
+              <label>Static range max:</label>
+              <input v-model.number="staticRangeMax" type="number" min="1000" max="100000" step="1000" />
+            </div>
             <button @click="loadExample" class="btn ghost" title="Load a sample set">Load example</button>
             <button @click="reset" class="btn" title="Reset all inputs">Reset</button>
           </div>

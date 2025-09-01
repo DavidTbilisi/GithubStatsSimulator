@@ -65,6 +65,20 @@ body {
   height: 18px;
 }
 
+.static-range-control {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.static-range-control label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.static-range-control input {
+  width: 100px;
+}
+
 .btn {
   padding: 8px 12px;
   background: var(--accent);
