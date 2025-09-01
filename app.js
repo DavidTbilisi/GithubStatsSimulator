@@ -33,6 +33,10 @@ createApp({
   const followersChart = ref(null);
   const chartStatus = ref('loading...');
 
+  // Static range configuration for all charts
+  const useStaticRange = ref(true);
+  const staticRangeMax = ref(10000);
+
     // Keep metrics and top-level refs in sync
     function syncToMetrics() {
       for (const m of metrics) {
@@ -139,17 +143,26 @@ createApp({
       const metric = getMetricByKey(key);
       if (!metric) return;
 
-  // use fixed multiples-of-median ranges per metric for stable charts
-  const DEFAULT_MAX_MULTIPLES = {
-    commits: 4,
-    prs: 6,
-    issues: 6,
-    stars: 6,
-    followers: 6,
-  };
-  let medianVal = metric.median || metric.medianYTD || 50;
-  if (key === 'commits') medianVal = allCommits.value ? metric.medianAll : metric.medianYTD;
-  const max = DEFAULT_MAX_MULTIPLES[key] || 6; // horizontal axis in multiples of median
+  // Determine max range based on configuration
+  let max, medianVal;
+  if (useStaticRange.value) {
+    max = staticRangeMax.value;
+    medianVal = metric.median || metric.medianYTD || 50;
+    if (key === 'commits') medianVal = allCommits.value ? metric.medianAll : metric.medianYTD;
+  } else {
+    // use fixed multiples-of-median ranges per metric for stable charts
+    const DEFAULT_MAX_MULTIPLES = {
+      commits: 4,
+      prs: 6,
+      issues: 6,
+      stars: 6,
+      followers: 6,
+    };
+    medianVal = metric.median || metric.medianYTD || 50;
+    if (key === 'commits') medianVal = allCommits.value ? metric.medianAll : metric.medianYTD;
+    max = (DEFAULT_MAX_MULTIPLES[key] || 6) * medianVal; // convert to absolute value
+  }
+  
   const steps = 100;
   const data = new google.visualization.DataTable();
   data.addColumn('number', 'x');
@@ -165,8 +178,13 @@ createApp({
       if (key === 'commits') median = allCommits.value ? metric.medianAll : metric.medianYTD;
 
       for (let i = 0; i <= steps; i++) {
-        const normX = (i / steps) * max; // normalized x (value/median)
-        const x = normX; // horizontal axis is in multiples of median
+        const x = (i / steps) * max; // absolute x value
+        let normX;
+        if (useStaticRange.value) {
+          normX = x / Math.max(medianVal, 1); // normalized by median for CDF calculation
+        } else {
+          normX = x / Math.max(medianVal, 1); // same calculation for backward compatibility
+        }
         let y = 0;
         if (isLog) y = cdfLogNormal(normX, 1);
         else y = cdfExponential(normX, 1);
@@ -175,24 +193,39 @@ createApp({
   // distribution row: no tooltip/annotation
   data.addRow([x, y, userPoint, null, null]);
       }
-  // ensure a definite user-point row so marker shows at metric.value/median space
-  let userNorm = metric.value / Math.max(medianVal,1);
+  // ensure a definite user-point row so marker shows at metric.value position
+  let userX = metric.value;
   // clamp to chart range
-  userNorm = Math.max(0, Math.min(max, userNorm));
+  userX = Math.max(0, Math.min(max, userX));
+  let userNorm = metric.value / Math.max(medianVal, 1);
   const userY = isLog ? cdfLogNormal(userNorm, 1) : cdfExponential(userNorm, 1);
-  const tooltip = `${metric.label}: ${metric.value} — ${userNorm.toFixed(2)}× median\nCDF ${(userY*100).toFixed(1)}%`;
+  const tooltip = `${metric.label}: ${metric.value}${useStaticRange.value ? '' : ` — ${userNorm.toFixed(2)}× median`}\nCDF ${(userY*100).toFixed(1)}%`;
   const annotation = `${Math.round(userY*100)}%`;
   // user row with tooltip and annotation
-  data.addRow([userNorm, null, userY, tooltip, annotation]);
+  data.addRow([userX, null, userY, tooltip, annotation]);
 
-      // compute hAxis ticks (show half/1x/2x/4x where applicable)
-      const rawTicks = [0, 0.5, 1, 2, 4].map(t => Math.round(t * 100) / 100 * max);
-      const ticks = Array.from(new Set(rawTicks.filter(v => v <= max))).sort((a,b)=>a-b);
+      // compute hAxis ticks and labels based on range type
+      let ticks, hAxisTitle;
+      if (useStaticRange.value) {
+        // Generate reasonable ticks for static range
+        const tickCount = 5;
+        ticks = [];
+        for (let i = 0; i <= tickCount; i++) {
+          ticks.push((i / tickCount) * max);
+        }
+        hAxisTitle = `Absolute value (0 to ${max})`;
+      } else {
+        // Original median-multiple ticks
+        const rawTicks = [0, 0.5, 1, 2, 4].map(t => Math.round(t * 100) / 100 * max);
+        ticks = Array.from(new Set(rawTicks.filter(v => v <= max))).sort((a,b)=>a-b);
+        hAxisTitle = 'Multiples of median (× median)';
+      }
+      
       const options = {
         legend: { position: 'none' },
         series: { 0: { color: '#6ea8fe' }, 1: { color: '#4ade80', pointSize: 8, lineWidth: 0 } },
         tooltip: { isHtml: false },
-        hAxis: { title: 'Multiples of median (× median)', ticks, viewWindow: { min: 0, max } },
+        hAxis: { title: hAxisTitle, ticks, viewWindow: { min: 0, max } },
         vAxis: { title: 'CDF (0..1)', ticks: [0, 0.25, 0.5, 0.75, 1], viewWindow: { min: 0, max: 1 } },
         height: 220,
         chartArea: { left: 50, right: 20, top: 10, bottom: 50 },
@@ -226,32 +259,49 @@ createApp({
       const w = containerRef.value.clientWidth || 600;
       const h = containerRef.value.clientHeight || 200;
       const padding = 12;
-      const medianVal = metric.median || metric.medianYTD || 50;
+      let medianVal = metric.median || metric.medianYTD || 50;
       let median = metric.median || metric.medianYTD || 50;
-      if (key === 'commits') median = allCommits.value ? metric.medianAll : metric.medianYTD;
-      const DEFAULT_MAX_MULTIPLES = {
-        commits: 4,
-        prs: 6,
-        issues: 6,
-        stars: 6,
-        followers: 6,
-      };
-      const max = DEFAULT_MAX_MULTIPLES[key] || 6;
+      if (key === 'commits') {
+        medianVal = allCommits.value ? metric.medianAll : metric.medianYTD;
+        median = medianVal;
+      }
+      
+      // Determine max range based on configuration
+      let max;
+      if (useStaticRange.value) {
+        max = staticRangeMax.value;
+      } else {
+        const DEFAULT_MAX_MULTIPLES = {
+          commits: 4,
+          prs: 6,
+          issues: 6,
+          stars: 6,
+          followers: 6,
+        };
+        max = (DEFAULT_MAX_MULTIPLES[key] || 6) * medianVal;
+      }
 
       const steps = 100;
       const points = [];
       for (let i = 0; i <= steps; i++) {
-        const normX = (i / steps) * max;
+        const x = (i / steps) * max; // absolute x value
+        let normX;
+        if (useStaticRange.value) {
+          normX = x / Math.max(medianVal, 1); // normalized by median for CDF calculation
+        } else {
+          normX = x / Math.max(medianVal, 1); // same calculation for backward compatibility
+        }
         const y = isLog ? cdfLogNormal(normX, 1) : cdfExponential(normX, 1);
         const px = padding + (i / steps) * (w - padding * 2);
         const py = h - padding - y * (h - padding * 2);
         points.push([px, py]);
       }
 
+      let userX = metric.value;
+      userX = Math.max(0, Math.min(max, userX));
       let userNorm = metric.value / Math.max(medianVal,1);
-      userNorm = Math.max(0, Math.min(max, userNorm));
-      const userX = padding + (Math.min(userNorm, max) / max) * (w - padding * 2);
-      const userY = h - padding - (isLog ? cdfLogNormal(userNorm, 1) : cdfExponential(userNorm, 1)) * (h - padding * 2);
+      const userPx = padding + (Math.min(userX, max) / max) * (w - padding * 2);
+      const userPy = h - padding - (isLog ? cdfLogNormal(userNorm, 1) : cdfExponential(userNorm, 1)) * (h - padding * 2);
 
       // draw gridlines (horizontal) and tick labels for x and y
       const ns = 'http://www.w3.org/2000/svg';
@@ -281,9 +331,20 @@ createApp({
         svg.appendChild(label);
       });
 
-      // x ticks and labels
-      const rawTicks = [0, 0.5, 1, 2, 4].map(t => t * max);
-      const xTicks = Array.from(new Set(rawTicks.filter(v => v <= max))).sort((a,b)=>a-b);
+      // x ticks and labels based on range type
+      let xTicks;
+      if (useStaticRange.value) {
+        // Generate reasonable ticks for static range
+        const tickCount = 5;
+        xTicks = [];
+        for (let i = 0; i <= tickCount; i++) {
+          xTicks.push((i / tickCount) * max);
+        }
+      } else {
+        const rawTicks = [0, 0.5, 1, 2, 4].map(t => t * max);
+        xTicks = Array.from(new Set(rawTicks.filter(v => v <= max))).sort((a,b)=>a-b);
+      }
+      
       xTicks.forEach(tx => {
         const px = padding + (tx / max) * (w - padding * 2);
         const line = document.createElementNS(ns, 'line');
@@ -300,7 +361,11 @@ createApp({
         label.setAttribute('font-size', '11');
         label.setAttribute('fill', 'rgba(255,255,255,0.6)');
         label.setAttribute('text-anchor', 'middle');
-        label.textContent = `${(tx).toString()}×`;
+        if (useStaticRange.value) {
+          label.textContent = Math.round(tx).toString();
+        } else {
+          label.textContent = `${(tx).toString()}×`;
+        }
         svg.appendChild(label);
       });
 
@@ -313,22 +378,24 @@ createApp({
       path.setAttribute('stroke-width', '2');
       svg.appendChild(path);
 
-      // median vertical line
-      const medianNorm = 1; // median shown at 1×
-      const medianX = padding + (medianNorm / max) * (w - padding * 2);
-      const medianLine = document.createElementNS(ns, 'line');
-      medianLine.setAttribute('x1', medianX);
-      medianLine.setAttribute('x2', medianX);
-      medianLine.setAttribute('y1', padding);
-      medianLine.setAttribute('y2', h - padding);
-      medianLine.setAttribute('stroke', 'rgba(255,255,255,0.08)');
-      medianLine.setAttribute('stroke-dasharray', '4 4');
-      svg.appendChild(medianLine);
+      // median vertical line (only show in non-static mode as reference)
+      if (!useStaticRange.value) {
+        const medianNorm = 1; // median shown at 1×
+        const medianX = padding + (medianNorm / max) * (w - padding * 2);
+        const medianLine = document.createElementNS(ns, 'line');
+        medianLine.setAttribute('x1', medianX);
+        medianLine.setAttribute('x2', medianX);
+        medianLine.setAttribute('y1', padding);
+        medianLine.setAttribute('y2', h - padding);
+        medianLine.setAttribute('stroke', 'rgba(255,255,255,0.08)');
+        medianLine.setAttribute('stroke-dasharray', '4 4');
+        svg.appendChild(medianLine);
+      }
 
       // user dot and annotation
       const dot = document.createElementNS(ns, 'circle');
-      dot.setAttribute('cx', userX);
-      dot.setAttribute('cy', userY);
+      dot.setAttribute('cx', userPx);
+      dot.setAttribute('cy', userPy);
       dot.setAttribute('r', '6');
       dot.setAttribute('fill', '#4ade80');
       dot.setAttribute('stroke', '#06241a');
@@ -336,12 +403,16 @@ createApp({
       svg.appendChild(dot);
 
       const ann = document.createElementNS(ns, 'text');
-      ann.setAttribute('x', Math.min(w - padding - 40, userX + 10));
-      ann.setAttribute('y', Math.max(padding + 12, userY - 8));
+      ann.setAttribute('x', Math.min(w - padding - 40, userPx + 10));
+      ann.setAttribute('y', Math.max(padding + 12, userPy - 8));
       ann.setAttribute('font-size', '12');
       ann.setAttribute('fill', '#fff');
       ann.setAttribute('font-weight', '700');
-      ann.textContent = `${metric.label}: ${metric.value} (${(userNorm).toFixed(2)}×)`;
+      if (useStaticRange.value) {
+        ann.textContent = `${metric.label}: ${metric.value}`;
+      } else {
+        ann.textContent = `${metric.label}: ${metric.value} (${(userNorm).toFixed(2)}×)`;
+      }
       svg.appendChild(ann);
 
   // Clear and append
@@ -351,7 +422,7 @@ createApp({
 
     // redraw on resize and when relevant inputs change
     window.addEventListener('resize', () => { if (window.google && window.google.charts) drawAllCharts(); });
-    watch([() => metrics.map(m => m.value), () => allCommits.value], () => { if (window.google && window.google.charts) drawAllCharts(); });
+    watch([() => metrics.map(m => m.value), () => allCommits.value, () => useStaticRange.value, () => staticRangeMax.value], () => { if (window.google && window.google.charts) drawAllCharts(); });
 
     onMounted(() => loadGoogleCharts());
 
@@ -502,6 +573,7 @@ createApp({
 
   return { metrics, allCommits, score, percentile, contribution, loadExample, reset,
      commits, prs, issues, stars, followers, commitsMax, level, badgeStyle,
-     commitsChart, prsChart, issuesChart, starsChart, followersChart, chartStatus };
+     commitsChart, prsChart, issuesChart, starsChart, followersChart, chartStatus,
+     useStaticRange, staticRangeMax };
   }
 }).mount('#app');
